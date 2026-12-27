@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Install Lens Ask</title>
+<style>body{font:1.1rem/1.5 system-ui,sans-serif;max-width:32rem;margin:auto;padding:1.5rem;background:#fff;color:#14231c}#qr svg{width:100%;max-width:18rem;height:auto;display:block}a.b{display:inline-block;margin:1rem 0;padding:.8rem 1.2rem;border-radius:2rem;background:#0d5c3a;color:#fff;text-decoration:none}</style></head>
+<body><h1>Install Lens Ask</h1>
+<p>Turn on Developer Mode in the Meta AI app first. Then look at this code through your glasses, scan it, and confirm on the display.</p>
+<div id="qr"></div>
+<p>Only have your phone? Try this link. Meta documents the scan, so the link may not work.</p>
+<a class="b" id="l">Open in Meta AI</a>
+<script src="/qrcode.js"></script>
+<script>
+const link='fb-viewapp://web_app_deep_link?appName='+encodeURIComponent('Lens Ask')+'&appUrl='+encodeURIComponent(location.origin+'/');
+const c=qrcode(0,'M');c.addData(link);c.make();document.getElementById('qr').innerHTML=c.createSvgTag({cellSize:6,margin:24,scalable:true});document.getElementById('l').href=link;
+</script></body></html>

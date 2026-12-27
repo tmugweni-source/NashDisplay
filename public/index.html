@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="application-name" content="Lens Ask">
+<meta name="description" content="Ask Muse Spark from your glasses. Unofficial personal app.">
+<link rel="icon" href="/icon.svg">
+<title>Lens Ask</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#fff;overflow:hidden}
+body{font:500 1.75rem/1.35 system-ui,sans-serif}
+main{height:100%;max-width:40rem;margin:auto;padding:2rem 2.25rem;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:1rem}
+#top{display:flex;justify-content:space-between;gap:1rem;font-size:1.25rem;color:#7dffb8}
+#q{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#more{white-space:nowrap}
+#a{overflow-y:auto;min-block-size:0;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:1rem;padding:.5rem .75rem;scrollbar-width:none}
+#a.err{color:#ffc46b}
+#bar{display:flex;gap:.75rem}
+input,button{font:inherit;font-size:1.5rem;height:4rem;border-radius:2rem;border:2px solid #4d6b5d;background:#0c1511;color:#fff;padding:0 1.25rem}
+input{flex:1;min-width:0}
+input::placeholder{color:#b9cbc2}
+:focus{outline:none}
+#a:focus{box-shadow:inset 4px 0 #7dffb8}
+input:focus,button:focus{border-color:#7dffb8;box-shadow:0 0 0 3px #7dffb8}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div id="top"><span id="q">Lens Ask</span><span id="more" aria-live="polite"></span></div>
+  <div id="a" tabindex="0" role="region" aria-label="Answer"></div>
+  <div id="bar">
+    <input id="in" type="text" autocomplete="off" aria-label="Ask">
+    <button id="say" hidden>Read</button>
+    <button id="new" hidden>New</button>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const a = $('a'), box = $('in'), q = $('q'), more = $('more');
+const store = {
+  get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+let code = store.get('code'), msgs = [], busy = null, status = '', answer = '';
+
+const tidy = (s) => s.replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '').replace(/^\s*[*-]\s+/gm, '• ');
+function cue() {
+  const below = a.scrollHeight - a.clientHeight - a.scrollTop > 8;
+  more.textContent = status || (below ? 'More ↓' : '');
+}
+function show(text, err) { a.textContent = text; a.classList.toggle('err', !!err); cue(); }
+function hush() { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+function home() {
+  busy?.abort(); busy = null; hush();
+  msgs = []; answer = ''; status = '';
+  q.textContent = 'Lens Ask'; box.value = '';
+  $('say').hidden = $('new').hidden = true;
+  box.placeholder = code ? 'Ask anything' : 'Access code';
+  show(code ? 'Select the box below, then speak or write your question.' : 'Enter your access code once to unlock.');
+  box.focus();
+}
+
+async function ask(text) {
+  if (!msgs.length) history.pushState({ chat: 1 }, '');
+  hush();
+  const ctl = busy = new AbortController();
+  msgs.push({ role: 'user', content: text });
+  q.textContent = text; answer = ''; status = 'Thinking';
+  box.placeholder = 'Follow up'; $('new').hidden = false; $('say').hidden = true;
+  show(''); a.scrollTop = 0; a.focus();
+  let error = '';
+  try {
+    const r = await fetch('/api/ask', {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Access-Code': encodeURIComponent(code) },
+      body: JSON.stringify({ messages: msgs, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    });
+    if (r.status === 401) { code = ''; store.set('code', ''); home(); show('Wrong access code. Try again.', true); return; }
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).e || 'Server error.');
+    const rd = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n'); buf = lines.pop();
+      for (const l of lines) {
+        if (!l) continue;
+        const m = JSON.parse(l);
+        if (m.clear) answer = '';
+        if (m.s) status = m.s;
+        if (m.t) { answer += m.t; status = ''; }
+        if (m.e) error = m.e;
+      }
+      if (ctl.signal.aborted) return;
+      show(tidy(answer));
+    }
+  } catch (e) {
+    if (ctl.signal.aborted) return;
+    error = e instanceof TypeError ? 'No connection. Try again.' : e.message;
+  }
+  if (busy !== ctl) return;
+  busy = null; status = '';
+  if (answer) msgs.push({ role: 'assistant', content: answer }); else msgs.pop();
+  if (!answer && !error) error = 'No answer came back. Try again.';
+  show(tidy(answer) + (error ? (answer ? '\n\n' : '') + error : ''), error && !answer);
+  $('say').hidden = !(answer && 'speechSynthesis' in window);
+}
+
+function submit() {
+  const text = box.value.trim();
+  if (!text || busy) return;
+  box.value = '';
+  if (!code) { code = text; store.set('code', code); home(); return; }
+  ask(text);
+}
+// The glasses composer commits text with "change"; there are no per-letter key events.
+box.addEventListener('change', submit);
+$('new').onclick = () => history.back();
+$('say').onclick = () => {
+  if (speechSynthesis.speaking) return hush();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(tidy(answer)));
+};
+addEventListener('popstate', home);
+a.addEventListener('scroll', cue);
+
+addEventListener('keydown', (e) => {
+  const el = document.activeElement;
+  const go = (n) => { e.preventDefault(); n.focus(); };
+  if (el === document.body && e.key.startsWith('Arrow')) return go(box);
+  if (el === a) {
+    const step = a.clientHeight * 0.8, end = a.scrollHeight - a.clientHeight - a.scrollTop <= 8;
+    if (e.key === 'ArrowDown') { if (end) return go(box); e.preventDefault(); a.scrollBy({ top: step, behavior: 'smooth' }); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); a.scrollBy({ top: -step, behavior: 'smooth' }); }
+    if (e.key === 'Enter') go(box);
+    return;
+  }
+  if (e.key === 'ArrowUp') return go(a);
+  const row = [box, $('say'), $('new')].filter((x) => !x.hidden), i = row.indexOf(el);
+  if (el === box && box.value) return;
+  if (e.key === 'ArrowRight' && row[i + 1]) go(row[i + 1]);
+  if (e.key === 'ArrowLeft' && row[i - 1]) go(row[i - 1]);
+});
+home();
+</script>
+</body>
+</html>
